@@ -275,10 +275,12 @@ class AaSessionProbe(
 
     /**
      * Asks the phone for a fresh keyframe after our decoder had to drop a
-     * frame. AA has no explicit "send IDR" message for a head unit, but a
-     * VideoFocusNotification{PROJECTED, unsolicited=false} -- the same one
-     * sent at setup -- makes it restart its stream from a keyframe. At most
-     * once a second so a long stall can't flood the channel.
+     * frame. AA has no "send IDR" message for a head unit and sends no
+     * periodic IDRs either (none in 15 s of a live session). Re-sending
+     * PROJECTED alone does nothing; VideoFocusNotification NATIVE followed
+     * by PROJECTED makes it restart the stream (new MEDIA_START session,
+     * codec config + IDR) -- measured on a live session: IDR 250-730 ms
+     * after the request, every time. At most once a second.
      */
     fun requestKeyframe() {
         val channel = activeChannel ?: return
@@ -287,14 +289,16 @@ class AaSessionProbe(
         lastKeyframeRequestAt = now
         runCatching {
             touchExecutor.execute {
-                val focus = AaProtobuf.Writer().int(1, 1).bool(2, false).build()
-                runCatching {
+                fun focus(mode: Int) = runCatching {
                     channel.sendChannelSpecific(
                         AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO,
                         AaFraming.MSG_MEDIA_VIDEO_FOCUS_NOTIFICATION,
-                        focus,
+                        AaProtobuf.Writer().int(1, mode).bool(2, false).build(),
                     )
                 }.onFailure { logger.log("keyframe request failed: $it") }
+                focus(2) // NATIVE
+                Thread.sleep(100)
+                focus(1) // PROJECTED
                 logger.log("decoder dropped a frame; asked the phone for a keyframe")
             }
         } // Rejected once stop() ran.
