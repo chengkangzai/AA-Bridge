@@ -322,7 +322,7 @@ class AaSessionProbe(
      * after the request, every time. At most once a second.
      */
     fun requestKeyframe() {
-        val channel = activeChannel ?: return
+        val channel = activeChannel ?: run { logger.log("keyframe request skipped: AA link not up yet"); return }
         val now = System.currentTimeMillis()
         if (now - lastKeyframeRequestAt < 1_000L) return
         lastKeyframeRequestAt = now

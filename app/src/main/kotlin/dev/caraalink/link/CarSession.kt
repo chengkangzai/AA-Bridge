@@ -609,6 +609,10 @@ class CarSession(
                 if (framesSent == sentBefore && pendingRequests > 0 && dataStream === stream) {
                     pendingRequests--
                     stream.write(MirrorDataChannel.NO_FRAME)
+                    // Passthrough still waiting on AA's keyframe: the first request can go out before AA's
+                    // link is up and be lost, and the car gives up after ~7 s of nothing. Keep asking
+                    // (requestKeyframe limits itself to one a second).
+                    if (passthrough && waitingForKey) requestKey()
                     // A still screen gives the encoder nothing, so a waiting car never got a keyframe.
                     display.redraw()
                 }
