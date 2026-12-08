@@ -153,6 +153,14 @@ object AppSettings {
      * same bitrate. Only applies to the plain auto-resolution path --
      * Custom resolution still wins outright when it's set.
      */
+    /**
+     * Sends Android Auto's own H.264 to the car unchanged instead of
+     * decoding and re-encoding it. Only used when AA's resolution is exactly
+     * the car's (CarbitLink, no margins); otherwise the normal path runs.
+     */
+    fun aaPassthrough(context: Context): Boolean =
+        prefs(context).getBoolean("aa_passthrough", false)
+
     fun videoDownscale720p(context: Context): Boolean =
         prefs(context).getBoolean("video_downscale_720p", true)
 

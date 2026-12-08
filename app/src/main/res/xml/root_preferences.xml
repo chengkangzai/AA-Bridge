@@ -67,6 +67,11 @@
             android:title="Car profiles"
             android:summary="Save/load video and AA settings per car (screen shape, resolution, fill mode, etc.)" />
         <SwitchPreferenceCompat
+            android:key="aa_passthrough"
+            android:title="Direct video (experimental)"
+            android:summary="Send Android Auto's video to the car as-is, with no decode and re-encode on the phone. Lower lag and phone load. Only when AA's resolution matches the car screen; turn off if the car screen stays black or breaks up."
+            android:defaultValue="false" />
+        <SwitchPreferenceCompat
             android:key="video_downscale_720p"
             android:title="Downscale resolution"
             android:summary="Send AA a 720p frame instead of 1080p -- fewer pixels for the same adaptive bitrate to cover, less blocky. Separate from Custom resolution below."

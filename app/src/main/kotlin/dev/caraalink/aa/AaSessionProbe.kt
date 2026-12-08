@@ -192,6 +192,28 @@ class AaSessionProbe(
     // MEDIA_START (AVChannelStartIndication) and must be echoed back.
     private val avAckSession = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
+    /**
+     * Passthrough: video frames go to the car as-is, so acking them on
+     * receipt would let AA run ahead of how fast the car pulls. Instead the
+     * car session acks each frame when it leaves its hands (sent to the car
+     * or dropped), which paces AA to the car with no queue to overflow.
+     */
+    @Volatile
+    var deferVideoAcks = false
+    private val unackedVideo = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Acks one deferred video frame; harmless extra calls are ignored. */
+    fun ackVideoFrame() {
+        val channel = activeChannel ?: return
+        if (unackedVideo.getAndUpdate { if (it > 0) it - 1 else 0 } <= 0) return
+        runCatching { touchExecutor.execute { sendAvAck(channel, AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO) } }
+    }
+
+    /** Lets the car session take frames as they arrive, without the replay of cached ones attachVideoSink does. */
+    fun setRawVideoSink(sink: ((timestampUs: Long, nal: ByteArray) -> Unit)?) {
+        videoSink = sink
+    }
+
     private fun sendAvAck(channel: AaTlsChannel, channelId: Int) {
         val session = avAckSession[channelId] ?: 0
         // Field 2 is how many frames this ack covers, not a running total. AA drops the session above 4096.
@@ -620,7 +642,9 @@ class AaSessionProbe(
                         // Audio at 1 starved AA's media queue (its log: "out of permits", 25 s queued).
                         // open-headunit grants audio 16 over USB.
                         val maxUnacked = when (message.channelId) {
-                            AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO -> 10
+                            // Passthrough acks only once the car has the frame: keep at most two in flight.
+                            AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO ->
+                                if (!config.preview && dev.caraalink.settings.AppSettings.aaPassthrough(context)) 2 else 10
                             AaServiceDiscovery.CHANNEL_MEDIA_SOURCE_MICROPHONE -> 1
                             else -> 16
                         }
@@ -652,6 +676,8 @@ class AaSessionProbe(
                         // AVMediaAckIndication on this channel (see sendAvAck).
                         val session = AaProtobuf.parse(chBody).firstOrNull { it.number == 1 }?.varint?.toInt() ?: 0
                         avAckSession[message.channelId] = session
+                        // A restarted stream starts its own unacked count.
+                        if (message.channelId == AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO) unackedVideo.set(0)
                         logger.log("RX MEDIA_START on ${AaFraming.channelName(message.channelId)} session=$session")
                     } else if (chId == AaFraming.MSG_MEDIA_DATA && message.channelId == AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO) {
                         // handleMediaWithTimestampIndication(): payload is an
@@ -661,7 +687,11 @@ class AaSessionProbe(
                             var ts = 0L
                             for (i in 0 until 8) ts = (ts shl 8) or (chBody[i].toLong() and 0xFF)
                             val frame = chBody.copyOfRange(8, chBody.size)
-                            if (containsIdr(frame)) cachedKeyframe = frame
+                            if (containsIdr(frame)) {
+                                cachedKeyframe = frame
+                                val sinceReq = System.currentTimeMillis() - lastKeyframeRequestAt
+                                if (sinceReq < 5_000L) logger.log("keyframe arrived ${sinceReq} ms after the request (${frame.size}B)")
+                            }
                             lastVideoFrameAt = System.currentTimeMillis()
                             hasReceivedVideo = true
                             videoThisConnection = true
@@ -674,7 +704,7 @@ class AaSessionProbe(
                         // log. Ack immediately on receipt rather than waiting
                         // for decode, so a slow/dropped decode doesn't also
                         // stall the phone's own send side.
-                        sendAvAck(channel, message.channelId)
+                        if (deferVideoAcks) unackedVideo.incrementAndGet() else sendAvAck(channel, message.channelId)
                     } else if (chId == AaFraming.MSG_MEDIA_CODEC_CONFIG && message.channelId == AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO) {
                         // SPS/PPS, no timestamp prefix (unlike MEDIA_MESSAGE_DATA) --
                         // feed as-is, timestamp 0, ahead of the IDR frame that follows it.
