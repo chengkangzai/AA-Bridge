@@ -191,11 +191,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         val helped = AppSettings.supportHelped(this)
         val supported = AppSettings.supported(this)
-        supportBanner = helped
+        supportBanner = helped && dev.caraalink.support.SupportAsk.ENABLED
         val byCar = carLaunchPending
         carLaunchPending = false
         val now = System.currentTimeMillis()
-        if (!byCar && SupportAsk.isDue(helped, supported, AppSettings.supportPopupShownAt(this), now)) {
+        if (SupportAsk.ENABLED && !byCar && SupportAsk.isDue(helped, supported, AppSettings.supportPopupShownAt(this), now)) {
             supportPopup = true
             AppSettings.setSupportPopupShownAt(this, now)
         }

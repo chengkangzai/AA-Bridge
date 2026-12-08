@@ -82,8 +82,10 @@ fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, 
                 UpdateChecker.checkNow(context, manual = true)
             }
             SettingsRow(painterResource(R.drawable.ic_help), stringResource(R.string.help), onClick = onHelp)
-            SettingsRow(painterResource(R.drawable.ic_coffee), stringResource(R.string.support_action),
-                supporting = stringResource(R.string.support_if_helped), onClick = onSupport)
+            if (dev.caraalink.support.SupportAsk.ENABLED) {
+                SettingsRow(painterResource(R.drawable.ic_coffee), stringResource(R.string.support_action),
+                    supporting = stringResource(R.string.support_if_helped), onClick = onSupport)
+            }
             SettingsRow(rememberVectorPainter(Icons.Rounded.Info), stringResource(R.string.settings_about), onClick = onAbout)
             SettingsRow(painterResource(R.drawable.ic_tune), stringResource(R.string.settings_advanced)) {
                 context.startActivity(Intent(context, SettingsActivity::class.java))

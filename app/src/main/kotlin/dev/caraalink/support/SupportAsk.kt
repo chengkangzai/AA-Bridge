@@ -5,6 +5,9 @@ import android.telephony.TelephonyManager
 
 /** Where support goes, and when the monthly asks are due. */
 object SupportAsk {
+    /** This build never asks for support: no car page, no popup, banner or settings row. */
+    const val ENABLED = false
+
     const val INSTAPAY_URL = "https://ipn.eg/S/alimorgangranite/instapay/0efSwz"
     const val PAYPAL_URL = "https://paypal.me/alimorgaan"
     const val INTERVAL_MS = 30L * 24 * 60 * 60 * 1000
