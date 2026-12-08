@@ -9,9 +9,11 @@ import dev.caraalink.service.UsbLinkForegroundService
 class DeskTestActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val action = if (intent.getBooleanExtra("stop", false)) UsbLinkForegroundService.ACTION_STOP
-            else UsbLinkForegroundService.ACTION_DESK_TEST
-        startForegroundService(Intent(this, UsbLinkForegroundService::class.java).setAction(action))
+        val service = Intent(this, UsbLinkForegroundService::class.java)
+        // Stopping goes through stopService: a startForegroundService() that never calls startForeground()
+        // (no session left to stop) crashes the app after the system's timeout.
+        if (intent.getBooleanExtra("stop", false)) stopService(service)
+        else startForegroundService(service.setAction(UsbLinkForegroundService.ACTION_DESK_TEST))
         finish()
     }
 }
