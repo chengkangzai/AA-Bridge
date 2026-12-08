@@ -59,6 +59,14 @@ class CarSession(
      * ignored meanwhile (it only keeps running for the status screens).
      */
     @Volatile private var passthrough = false
+
+    /**
+     * Passthrough is armed but AA's first keyframe hasn't come: the car keeps getting our own encoded
+     * screen ("starting…") so it never sits without video long enough to give up (~7 s on the Myvi).
+     * Switching to AA happens under [frameLock] on that keyframe.
+     */
+    @Volatile private var awaitingAa = false
+    private var pendingAaConfig: ByteArray? = null
     private var configSent = false
     private val pullQueue = ArrayDeque<ByteArray>()
     private var framesSent = 0L
@@ -437,13 +445,13 @@ class CarSession(
             return
         }
         synchronized(frameLock) {
-            if (!passthrough) codecConfig = null
+            if (!passthrough || awaitingAa) codecConfig = null
             encoderConfig = null
             configSent = false
             clearQueueLocked()
         }
         encoder = enc
-        if (passthrough) enc.setSuspended(true)
+        if (passthrough && !awaitingAa) enc.setSuspended(true)
         display.attach(enc.inputSurface, config.encodeWidth, config.encodeHeight)
         // First point the car display exists; once per session, since every CONFIG_CAPTURE lands here.
         if (!autoLaunchedAa) {
@@ -463,7 +471,7 @@ class CarSession(
 
     /** The car needs a fresh keyframe: from AA itself in passthrough, else from our encoder. */
     private fun requestKey() {
-        if (passthrough) dev.caraalink.aa.AaSessionProbe.active?.requestKeyframe() else encoder?.requestKeyFrame()
+        if (passthrough && !awaitingAa) dev.caraalink.aa.AaSessionProbe.active?.requestKeyframe() else encoder?.requestKeyFrame()
     }
 
     private fun passthroughAllowed(aa: dev.caraalink.aa.AaServiceDiscovery.Config): Boolean {
@@ -481,17 +489,15 @@ class CarSession(
 
     private fun enterPassthrough(probe: dev.caraalink.aa.AaSessionProbe) {
         synchronized(frameLock) {
-            pullQueue.clear() // encoder frames, never acked
+            // The encoder keeps feeding the car until AA's first keyframe; see [awaitingAa].
             passthrough = true
-            codecConfig = null
-            configSent = false
-            waitingForKey = true
+            awaitingAa = true
+            pendingAaConfig = null
         }
-        encoder?.setSuspended(true)
         probe.deferVideoAcks = true
         probe.onVideoSessionStart = ::onAaVideoSessionStart
         probe.setRawVideoSink { _, nal -> onAaFrame(nal) }
-        logger.log("passthrough on: Android Auto's H.264 goes to the car unchanged")
+        logger.log("passthrough armed: our screen stays on the car until Android Auto's first keyframe")
         // A mid-session attach has no fresh SPS/PPS + IDR coming on its own.
         probe.requestKeyframe()
     }
@@ -504,6 +510,7 @@ class CarSession(
         synchronized(frameLock) {
             clearQueueLocked()
             passthrough = false
+            awaitingAa = false
             codecConfig = encoderConfig
             configSent = false
             waitingForKey = true
@@ -518,9 +525,33 @@ class CarSession(
 
     /** One AA video message: SPS/PPS, an IDR, or a P-frame. */
     private fun onAaFrame(nal: ByteArray) {
-        if (!passthrough) { dev.caraalink.aa.AaSessionProbe.active?.ackVideoFrame(); return }
+        val probe = dev.caraalink.aa.AaSessionProbe.active
+        if (!passthrough) { probe?.ackVideoFrame(); return }
         val kind = H264.kind(nal)
+        if (awaitingAa) {
+            when (kind) {
+                // Codec config is acked by the probe on receipt.
+                H264.Kind.CONFIG -> { synchronized(frameLock) { pendingAaConfig = nal }; return }
+                // A P-frame can't start the car's decoder; keep asking for a keyframe (rate-limited).
+                H264.Kind.OTHER -> { probe?.ackVideoFrame(); probe?.requestKeyframe(); return }
+                H264.Kind.IDR -> switchToAa(probe)
+            }
+        }
         deliverFrame(nal, isConfig = kind == H264.Kind.CONFIG, isKey = kind == H264.Kind.IDR, fromAa = true)
+    }
+
+    /** AA's first keyframe: from here on the car only gets AA's stream, starting with its SPS/PPS. */
+    private fun switchToAa(probe: dev.caraalink.aa.AaSessionProbe?) {
+        synchronized(frameLock) {
+            if (!awaitingAa) return
+            pullQueue.clear() // encoder frames, never acked
+            awaitingAa = false
+            codecConfig = pendingAaConfig ?: probe?.lastCodecConfig
+            configSent = false
+            waitingForKey = false
+        }
+        encoder?.setSuspended(true)
+        logger.log("passthrough on: Android Auto's H.264 goes to the car unchanged")
     }
 
     /** Caller holds [frameLock]. Drops queued frames, acking any that came from AA. */
@@ -531,7 +562,7 @@ class CarSession(
      */
     private fun onAaVideoSessionStart() {
         synchronized(frameLock) {
-            if (!passthrough) return
+            if (!passthrough || awaitingAa) return
             if (pullQueue.isNotEmpty()) logger.log("AA video restarted: dropping ${pullQueue.size} stale frames")
             pullQueue.clear()
         }
@@ -542,7 +573,7 @@ class CarSession(
         if (passthrough) maxOf(MAX_PULL_QUEUE, dev.caraalink.aa.AaSessionProbe.PASSTHROUGH_MAX_IN_FLIGHT) else MAX_PULL_QUEUE
 
     private fun clearQueueLocked() {
-        if (passthrough) repeat(pullQueue.size) { dev.caraalink.aa.AaSessionProbe.active?.ackVideoFrame() }
+        if (passthrough && !awaitingAa) repeat(pullQueue.size) { dev.caraalink.aa.AaSessionProbe.active?.ackVideoFrame() }
         pullQueue.clear()
     }
 
@@ -611,7 +642,7 @@ class CarSession(
                 return
             }
             sendFrameLocked(stream, next)
-            if (passthrough) dev.caraalink.aa.AaSessionProbe.active?.ackVideoFrame()
+            if (passthrough && !awaitingAa) dev.caraalink.aa.AaSessionProbe.active?.ackVideoFrame()
         }
     }
 
@@ -629,9 +660,9 @@ class CarSession(
                     // Passthrough still waiting on AA's keyframe: the first request can go out before AA's
                     // link is up and be lost, and the car gives up after ~7 s of nothing. Keep asking
                     // (requestKeyframe limits itself to one a second).
-                    if (passthrough && waitingForKey) requestKey()
+                    if (passthrough && (awaitingAa || waitingForKey)) dev.caraalink.aa.AaSessionProbe.active?.requestKeyframe()
                     // A still screen gives the encoder nothing, so a waiting car never got a keyframe.
-                    if (!passthrough) display.redraw()
+                    if (!passthrough || awaitingAa) display.redraw()
                 }
             }
         }, ENCODER_STALL_MS)
@@ -655,7 +686,8 @@ class CarSession(
         if (framesEncoded <= 2) logger.log("encoder output #$framesEncoded config=$isConfig key=$isKey ${data.size} bytes")
         if (isConfig) synchronized(frameLock) { encoderConfig = data }
         // In passthrough the encoder only renders an idle Presentation; the car gets AA's frames instead.
-        if (passthrough) return
+        // (Checked again under the lock in deliverFrame: the switch to AA can land in between.)
+        if (passthrough && !awaitingAa) return
         deliverFrame(data, isConfig, isKey, fromAa = false)
     }
 
@@ -669,6 +701,7 @@ class CarSession(
         if (!isConfig) dev.caraalink.diagnostics.PerfStats.recordMirrorFrame(data.size)
         val pull = (config?.wantFps ?: 0) == 0
         synchronized(frameLock) {
+            if (!fromAa && passthrough && !awaitingAa) return
             if (isConfig) {
                 // AA's codec config is acked by the probe on receipt; it isn't a deferred frame.
                 codecConfig = data

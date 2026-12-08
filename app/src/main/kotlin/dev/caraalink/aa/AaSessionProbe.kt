@@ -209,6 +209,9 @@ class AaSessionProbe(
     var deferVideoAcks = false
     private val unackedVideo = java.util.concurrent.atomic.AtomicInteger(0)
 
+    /** AA's latest SPS/PPS, for a car stream that switches to AA mid-session. */
+    val lastCodecConfig: ByteArray? get() = cachedCodecConfig
+
     /** Frames AA has sent and is still waiting on us to ack. */
     val unackedVideoFrames: Int get() = unackedVideo.get()
 
