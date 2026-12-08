@@ -65,6 +65,13 @@ class AaSessionProbe(
 
     companion object {
         private const val TAG = "AaSessionProbe"
+
+        /**
+         * Video window in passthrough. AA keeps sending while unacked <= max_unacked (measured: 3 in flight
+         * at 2), so it can have this many plus one frames outstanding.
+         */
+        const val PASSTHROUGH_MAX_UNACKED = 1
+        const val PASSTHROUGH_MAX_IN_FLIGHT = PASSTHROUGH_MAX_UNACKED + 1
         private const val SHUTDOWN_ACK_TIMEOUT_MS = 1_000L
         private const val SENSOR_NIGHT_MODE = 10L
 
@@ -201,6 +208,16 @@ class AaSessionProbe(
     @Volatile
     var deferVideoAcks = false
     private val unackedVideo = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Frames AA has sent and is still waiting on us to ack. */
+    val unackedVideoFrames: Int get() = unackedVideo.get()
+
+    /**
+     * Called on the reader thread when AA starts a new video session (every keyframe request does).
+     * The new session has its own ack window, so frames still held from the old one must be dropped unacked.
+     */
+    @Volatile
+    var onVideoSessionStart: (() -> Unit)? = null
 
     /** Acks one deferred video frame; harmless extra calls are ignored. */
     fun ackVideoFrame() {
@@ -642,9 +659,9 @@ class AaSessionProbe(
                         // Audio at 1 starved AA's media queue (its log: "out of permits", 25 s queued).
                         // open-headunit grants audio 16 over USB.
                         val maxUnacked = when (message.channelId) {
-                            // Passthrough acks only once the car has the frame: keep at most two in flight.
+                            // Passthrough acks only once the car has the frame, so this window is the car's queue.
                             AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO ->
-                                if (!config.preview && dev.caraalink.settings.AppSettings.aaPassthrough(context)) 2 else 10
+                                if (!config.preview && dev.caraalink.settings.AppSettings.aaPassthrough(context)) PASSTHROUGH_MAX_UNACKED else 10
                             AaServiceDiscovery.CHANNEL_MEDIA_SOURCE_MICROPHONE -> 1
                             else -> 16
                         }
@@ -677,7 +694,10 @@ class AaSessionProbe(
                         val session = AaProtobuf.parse(chBody).firstOrNull { it.number == 1 }?.varint?.toInt() ?: 0
                         avAckSession[message.channelId] = session
                         // A restarted stream starts its own unacked count.
-                        if (message.channelId == AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO) unackedVideo.set(0)
+                        if (message.channelId == AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO) {
+                            unackedVideo.set(0)
+                            onVideoSessionStart?.invoke()
+                        }
                         logger.log("RX MEDIA_START on ${AaFraming.channelName(message.channelId)} session=$session")
                     } else if (chId == AaFraming.MSG_MEDIA_DATA && message.channelId == AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO) {
                         // handleMediaWithTimestampIndication(): payload is an

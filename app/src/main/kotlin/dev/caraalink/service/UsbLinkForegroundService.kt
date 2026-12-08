@@ -155,6 +155,7 @@ class UsbLinkForegroundService : Service() {
                     ?: AppSettings.wirelessCar(this)
                 beginWireless(target)
             }
+            ACTION_DESK_TEST -> if (dev.caraalink.BuildConfig.DEBUG) beginDeskTest()
             ACTION_STOP -> {
                 Log.i(TAG, "onStartCommand: ACTION_STOP")
                 stopping = true
@@ -361,6 +362,32 @@ class UsbLinkForegroundService : Service() {
         startWirelessSession(fresh = true)
         wirelessLink = WirelessLink(this, wirelessLog, wirelessListener).also { it.scan() }
         armWirelessTimeout(SEARCH_TIMEOUT_MS) { endWireless(WirelessPhase.NOT_FOUND) }
+    }
+
+    /**
+     * Debug builds only: listen on the wireless ports over loopback so a fake head unit on a computer
+     * (`adb forward tcp:1092x tcp:1092x`) can drive a full session without a car or a USB cable.
+     */
+    private fun beginDeskTest() {
+        startForegroundWithMic()
+        stopping = false
+        acquireWakeLock()
+        session?.stop()
+        dev.caraalink.link.SocketTransport.allowLoopback = true
+        wirelessLog.log("desk test: listening on loopback")
+        lateinit var s: CarSession
+        s = CarSession(this, null, keepAndroidAuto = true, showSupportPage = false) { reason ->
+            handler.post {
+                if (session !== s) return@post
+                wirelessLog.log("desk test session ended: $reason")
+                session = null
+                dev.caraalink.link.SocketTransport.allowLoopback = false
+                stopping = true
+                stopSelfCleanly()
+            }
+        }
+        session = s
+        s.startWireless()
     }
 
     private fun startWirelessSession(fresh: Boolean = false) {
@@ -682,6 +709,7 @@ class UsbLinkForegroundService : Service() {
             if (now < reconnectUntil) null else WirelessPhase.FAILED
 
         const val ACTION_START_WIRELESS = "dev.caraalink.service.action.START_WIRELESS"
+        const val ACTION_DESK_TEST = "dev.caraalink.service.action.DESK_TEST"
         const val EXTRA_CAR_ADDRESS = "car_address"
         const val EXTRA_CAR_NAME = "car_name"
     }

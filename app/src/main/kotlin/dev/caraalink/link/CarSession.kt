@@ -487,6 +487,7 @@ class CarSession(
             waitingForKey = true
         }
         probe.deferVideoAcks = true
+        probe.onVideoSessionStart = ::onAaVideoSessionStart
         probe.setRawVideoSink { _, nal -> onAaFrame(nal) }
         logger.log("passthrough on: Android Auto's H.264 goes to the car unchanged")
         // A mid-session attach has no fresh SPS/PPS + IDR coming on its own.
@@ -496,6 +497,7 @@ class CarSession(
     private fun exitPassthrough(probe: dev.caraalink.aa.AaSessionProbe?) {
         if (!passthrough) return
         probe?.setRawVideoSink(null)
+        probe?.onVideoSessionStart = null
         probe?.deferVideoAcks = false
         synchronized(frameLock) {
             clearQueueLocked()
@@ -519,6 +521,23 @@ class CarSession(
     }
 
     /** Caller holds [frameLock]. Drops queued frames, acking any that came from AA. */
+    /**
+     * AA restarted its video stream (config + IDR follow). Frames still queued belong to the old session:
+     * acking them would credit the new session's window, so AA overfills the queue and every overflow
+     * asks for another keyframe -- which restarts the session again. Drop them unacked instead.
+     */
+    private fun onAaVideoSessionStart() {
+        synchronized(frameLock) {
+            if (!passthrough) return
+            if (pullQueue.isNotEmpty()) logger.log("AA video restarted: dropping ${pullQueue.size} stale frames")
+            pullQueue.clear()
+        }
+    }
+
+    /** In passthrough AA's ack window bounds the queue; it must hold every frame AA may have in flight. */
+    private fun pullQueueLimit() =
+        if (passthrough) maxOf(MAX_PULL_QUEUE, dev.caraalink.aa.AaSessionProbe.PASSTHROUGH_MAX_IN_FLIGHT) else MAX_PULL_QUEUE
+
     private fun clearQueueLocked() {
         if (passthrough) repeat(pullQueue.size) { dev.caraalink.aa.AaSessionProbe.active?.ackVideoFrame() }
         pullQueue.clear()
@@ -653,8 +672,9 @@ class CarSession(
                     probe?.ackVideoFrame()
                     return
                 }
-                if (pullQueue.size >= MAX_PULL_QUEUE) {
+                if (pullQueue.size >= pullQueueLimit()) {
                     // Every later P-frame references this dropped one, so hold them all until a keyframe.
+                    if (fromAa) logger.log("passthrough queue full: queued=${pullQueue.size} unacked=${probe?.unackedVideoFrames} key=$isKey")
                     if (!isKey) { waitingForKey = true; probe?.ackVideoFrame(); requestKey(); return }
                     dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped += pullQueue.size
                     clearQueueLocked()

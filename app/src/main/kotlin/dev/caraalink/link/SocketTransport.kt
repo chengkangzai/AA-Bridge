@@ -145,7 +145,12 @@ class SocketTransport(
 
     companion object {
         /** The car only reaches us over Wi-Fi Direct; anyone on the phone's other networks is refused. */
-        internal fun acceptsInterface(name: String?): Boolean = name?.startsWith("p2p") == true
+        internal fun acceptsInterface(name: String?, loopback: Boolean = allowLoopback): Boolean =
+            name?.startsWith("p2p") == true || (loopback && name == "lo")
+
+        /** Debug builds' desk test: a fake head unit on a computer reaches us through `adb forward`. */
+        @Volatile
+        var allowLoopback = false
 
         const val PXC_PORT = 10922
         val PORTS = listOf(PXC_PORT, 10921, 10920)
