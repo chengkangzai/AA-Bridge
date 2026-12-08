@@ -373,6 +373,7 @@ class CarSession(
                 if (surface != null) {
                     val dec = dev.caraalink.aa.AaVideoDecoder(config.resolution.width, config.resolution.height)
                     dec.start(surface)
+                    dec.onKeyframeNeeded = { myProbe?.requestKeyframe() }
                     aaDecoder = dec
                     myProbe?.attachVideoSink { ts, nal -> aaDecoder?.feed(ts, nal) }
                 } else {

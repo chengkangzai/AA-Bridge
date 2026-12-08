@@ -270,6 +270,36 @@ class AaSessionProbe(
         sendTouch(listOf(Triple(x, y, pointerId)), 0, action)
     }
 
+    @Volatile
+    private var lastKeyframeRequestAt = 0L
+
+    /**
+     * Asks the phone for a fresh keyframe after our decoder had to drop a
+     * frame. AA has no explicit "send IDR" message for a head unit, but a
+     * VideoFocusNotification{PROJECTED, unsolicited=false} -- the same one
+     * sent at setup -- makes it restart its stream from a keyframe. At most
+     * once a second so a long stall can't flood the channel.
+     */
+    fun requestKeyframe() {
+        val channel = activeChannel ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastKeyframeRequestAt < 1_000L) return
+        lastKeyframeRequestAt = now
+        runCatching {
+            touchExecutor.execute {
+                val focus = AaProtobuf.Writer().int(1, 1).bool(2, false).build()
+                runCatching {
+                    channel.sendChannelSpecific(
+                        AaServiceDiscovery.CHANNEL_MEDIA_SINK_VIDEO,
+                        AaFraming.MSG_MEDIA_VIDEO_FOCUS_NOTIFICATION,
+                        focus,
+                    )
+                }.onFailure { logger.log("keyframe request failed: $it") }
+                logger.log("decoder dropped a frame; asked the phone for a keyframe")
+            }
+        } // Rejected once stop() ran.
+    }
+
     /** Makes a live phone send something, so the watchdog can tell a still screen from a dead session. */
     fun ping() {
         val channel = activeChannel ?: return

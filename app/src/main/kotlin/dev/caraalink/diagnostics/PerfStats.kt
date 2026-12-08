@@ -47,6 +47,10 @@ object PerfStats {
     @Volatile var aaReconnects = 0
     /** AA frames thrown away because the decoder had no free input buffer. */
     @Volatile var aaDecoderMisses = 0L
+    /** AA frames skipped after a miss while waiting for the next keyframe. */
+    @Volatile var aaFramesSkipped = 0L
+    /** Times the decoder got back to a clean picture after a miss. */
+    @Volatile var aaRecoveries = 0L
 
     fun recordMirrorFrame(size: Int) = mirror.record(size)
     fun recordAaFrame(size: Int) = aa.record(size)
@@ -58,6 +62,7 @@ object PerfStats {
         if (mirrorFramesDropped > 0) parts += "dropped $mirrorFramesDropped"
         if (aaReconnects > 0) parts += "AA reconnects $aaReconnects"
         if (aaDecoderMisses > 0) parts += "AA decoder misses $aaDecoderMisses"
+        if (aaFramesSkipped > 0) parts += "AA skipped $aaFramesSkipped recovered $aaRecoveries"
         return if (parts.isEmpty()) "No active stream" else parts.joinToString("  ")
     }
 

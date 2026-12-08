@@ -63,13 +63,49 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
         freeInputs = inputs
     }
 
+    /**
+     * Called (from the feed thread) when a frame had to be dropped, so the
+     * session can ask the phone for a fresh keyframe instead of waiting for
+     * the stream's own next one.
+     */
+    @Volatile
+    var onKeyframeNeeded: (() -> Unit)? = null
+
+    /**
+     * Set after a dropped frame: every later P-frame references it, so
+     * decoding them paints smeared blocks until the next IDR. Skip them
+     * instead and hold the last good picture until a keyframe arrives.
+     */
+    @Volatile
+    private var waitingForKeyframe = false
+    private var skippedSince = 0L
+    private var skippedCount = 0
+
     @Synchronized
     fun feed(timestampUs: Long, nal: ByteArray) {
         val c = codec ?: return
         dev.caraalink.diagnostics.PerfStats.recordAaFrame(nal.size)
+        val kind = nalKind(nal)
+        if (waitingForKeyframe) {
+            if (kind == NalKind.OTHER) {
+                skippedCount++
+                dev.caraalink.diagnostics.PerfStats.aaFramesSkipped++
+                return
+            }
+            if (kind == NalKind.IDR) {
+                Log.i(TAG, "keyframe after drop: skipped $skippedCount frames in ${System.currentTimeMillis() - skippedSince} ms")
+                dev.caraalink.diagnostics.PerfStats.aaRecoveries++
+                waitingForKeyframe = false
+            }
+        }
         try {
-            val index = freeInputs.poll(10, TimeUnit.MILLISECONDS) ?: run {
+            // The phone's own screen turning on stalls the shared hardware
+            // decoder for up to ~400 ms (confirmed in a real drive log).
+            // Wait it out rather than dropping after a few ms: frames queue
+            // briefly and catch up, with no corruption.
+            val index = freeInputs.poll(INPUT_WAIT_MS, TimeUnit.MILLISECONDS) ?: run {
                 dev.caraalink.diagnostics.PerfStats.aaDecoderMisses++
+                if (kind != NalKind.CONFIG) startWaitingForKeyframe()
                 return
             }
             val buffer = c.getInputBuffer(index) ?: return
@@ -79,6 +115,39 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
         } catch (e: Exception) {
             Log.w(TAG, "feed failed", e)
         }
+    }
+
+    private fun startWaitingForKeyframe() {
+        if (!waitingForKeyframe) {
+            waitingForKeyframe = true
+            skippedSince = System.currentTimeMillis()
+            skippedCount = 0
+        }
+        runCatching { onKeyframeNeeded?.invoke() }
+    }
+
+    private enum class NalKind { CONFIG, IDR, OTHER }
+
+    /** Classifies an Annex-B buffer by its NAL types: SPS/PPS (7/8), IDR (5) or anything else. */
+    private fun nalKind(nal: ByteArray): NalKind {
+        var config = false
+        var i = 0
+        while (i < nal.size - 3) {
+            if (nal[i] == 0.toByte() && nal[i + 1] == 0.toByte() &&
+                (nal[i + 2] == 1.toByte() || (nal[i + 2] == 0.toByte() && nal[i + 3] == 1.toByte()))
+            ) {
+                val headerAt = if (nal[i + 2] == 1.toByte()) i + 3 else i + 4
+                if (headerAt >= nal.size) break
+                when (nal[headerAt].toInt() and 0x1F) {
+                    5 -> return NalKind.IDR
+                    7, 8 -> config = true
+                }
+                i = headerAt
+            } else {
+                i++
+            }
+        }
+        return if (config) NalKind.CONFIG else NalKind.OTHER
     }
 
     @Synchronized
@@ -94,5 +163,6 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
 
     private companion object {
         const val TAG = "AaVideoDecoder"
+        const val INPUT_WAIT_MS = 500L
     }
 }

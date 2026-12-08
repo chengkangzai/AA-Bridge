@@ -98,6 +98,7 @@ class AaPreviewActivity : Activity() {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 val dec = AaVideoDecoder(config.resolution.width, config.resolution.height)
                 dec.start(holder.surface)
+                dec.onKeyframeNeeded = { probe?.requestKeyframe() }
                 decoder = dec
 
                 val target = AaSessionProbe.active
