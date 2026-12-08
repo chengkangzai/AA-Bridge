@@ -92,6 +92,12 @@ class CarVideoEncoder(
         log("encoder started: ${codec.name} ${width}x$height ${fps}fps ${bitRate}bps")
     }
 
+    /** Passthrough sends AA's own video, so stop encoding the idle display meanwhile; frames are dropped at input. */
+    fun setSuspended(suspended: Boolean) {
+        if (released) return
+        runCatching { codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_SUSPEND, if (suspended) 1 else 0) }) }
+    }
+
     fun requestKeyFrame() {
         if (released) return
         runCatching { codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }

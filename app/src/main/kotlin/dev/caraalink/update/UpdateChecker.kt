@@ -30,6 +30,7 @@ object UpdateChecker {
 
     private const val OWNER = "alimorgaan"
     private const val REPO = "AA-Bridge"
+    private const val AUTO_CHECK = false
     private const val CHANNEL_ID = "app_updates"
     private const val NOTIFICATION_ID = 4
 
@@ -40,6 +41,8 @@ object UpdateChecker {
 
     /** Called from MainActivity.onCreate() -- silent unless something newer actually exists. */
     fun checkIfDue(context: Context) {
+        // This fork's builds aren't upstream's releases: offering those would replace it (and fail on the key).
+        if (!AUTO_CHECK) return
         if (!AppSettings.updateAutoCheck(context)) return
         checkNow(context, manual = false)
     }

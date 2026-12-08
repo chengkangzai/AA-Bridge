@@ -443,6 +443,7 @@ class CarSession(
             clearQueueLocked()
         }
         encoder = enc
+        if (passthrough) enc.setSuspended(true)
         display.attach(enc.inputSurface, config.encodeWidth, config.encodeHeight)
         // First point the car display exists; once per session, since every CONFIG_CAPTURE lands here.
         if (!autoLaunchedAa) {
@@ -486,6 +487,7 @@ class CarSession(
             configSent = false
             waitingForKey = true
         }
+        encoder?.setSuspended(true)
         probe.deferVideoAcks = true
         probe.onVideoSessionStart = ::onAaVideoSessionStart
         probe.setRawVideoSink { _, nal -> onAaFrame(nal) }
@@ -509,6 +511,7 @@ class CarSession(
         // Any frames AA still counts as in flight: release them so it isn't stuck if the session continues.
         repeat(4) { probe?.ackVideoFrame() }
         logger.log("passthrough off: back to the encoder")
+        encoder?.setSuspended(false)
         encoder?.requestKeyFrame()
         display.redraw()
     }
@@ -628,7 +631,7 @@ class CarSession(
                     // (requestKeyframe limits itself to one a second).
                     if (passthrough && waitingForKey) requestKey()
                     // A still screen gives the encoder nothing, so a waiting car never got a keyframe.
-                    display.redraw()
+                    if (!passthrough) display.redraw()
                 }
             }
         }, ENCODER_STALL_MS)
