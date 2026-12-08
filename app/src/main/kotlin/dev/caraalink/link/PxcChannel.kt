@@ -118,8 +118,10 @@ class PxcChannel(
     private fun clientInfoReply(): ByteArray = JSONObject()
         .put("pxcVersion", "1.0.2")
         .put("phoneUUID", "caraalink-" + Build.MODEL.replace(' ', '_'))
-        .put("phoneBrand", Build.BRAND)
-        .put("phoneModel", Build.MODEL)
+        // Experiment: introduce ourselves the way the CarAiKit box does, to see
+        // whether the head unit then drops its floating back/home button.
+        .put("phoneBrand", "Box")
+        .put("phoneModel", "Box")
         .put("phoneOsVersion", Build.VERSION.SDK_INT.toString())
         .put("phoneOs", "android")
         .put("token", 0)
