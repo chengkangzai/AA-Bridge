@@ -99,6 +99,10 @@ object AaServiceDiscovery {
     const val CHANNEL_WIFI_PROJECTION = 18
     const val CHANNEL_INPUT_SOURCE = 8
 
+    /** Android keycodes AA accepts from a head unit: SEARCH opens the voice assistant. */
+    const val KEYCODE_SEARCH = 84
+    val SUPPORTED_KEYCODES = intArrayOf(KEYCODE_SEARCH)
+
     data class Config(
         val resolution: AaResolution = AaResolution.R1920X1080,
         val frameRate: Int = FPS_30,
@@ -300,7 +304,10 @@ object AaServiceDiscovery {
             .int(2, config.touchHeight)
             .build()
 
-        val inputSource = AaProtobuf.Writer()
+        val inputSource = AaProtobuf.Writer().apply {
+            // keycodes_supported (repeated): the car's own buttons, forwarded as AA key events.
+            for (code in SUPPORTED_KEYCODES) int(1, code)
+        }
             .message(2, touchscreen)                 // touchscreen (repeated)
             .build()
 

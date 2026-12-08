@@ -19,6 +19,8 @@ class PxcChannel(
     private val onClientInfo: (JSONObject) -> Unit,
     /** Body for the reply to a car request, or null for an empty ack. */
     private val replyBody: (cmd: Int) -> ByteArray? = { null },
+    /** A car button: CarbitLink's 0x10350 { code, type }. */
+    private val onCarKey: (code: Int, type: Int) -> Unit = { _, _ -> },
 ) : AdbTransport.StreamHandler {
 
     private val buffers = HashMap<Int, ByteArray>()
@@ -106,6 +108,10 @@ class PxcChannel(
             logger.log("PXC C2P 0x${hex(cmd)} len=${body.size}" + preview(body))
         }
         when {
+            cmd == CAR_KEY -> runCatching {
+                val json = JSONObject(String(body, Charsets.UTF_8))
+                onCarKey(json.optInt("code"), json.optInt("type"))
+            }
             cmd == CLIENT_INFO -> {
                 runCatching { onClientInfo(JSONObject(String(body, Charsets.UTF_8))) }
                 stream.write(head(cmd + 1, clientInfoReply(), 0))
@@ -149,6 +155,9 @@ class PxcChannel(
 
     companion object {
         const val CLIENT_INFO = 0x10010
+        const val CAR_KEY = 0x10350
+        /** The Myvi's steering-wheel voice button; a hold repeats it every ~150-350 ms. */
+        const val CAR_KEY_VOICE = 4144
         const val P2C_CHANNEL = 0x20000
         const val HEARTBEAT = 0x70000000
     }

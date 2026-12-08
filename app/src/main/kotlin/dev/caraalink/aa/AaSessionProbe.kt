@@ -304,6 +304,25 @@ class AaSessionProbe(
         }
     }
 
+    /** A head-unit button press: key down then up, as InputReport.key_event (field 4). */
+    fun sendKey(keycode: Int) {
+        val channel = activeChannel ?: return
+        touchExecutor.execute {
+            for (down in listOf(true, false)) {
+                // Key { keycode=1, down=2, metastate=3, longpress=4 }; KeyEvent { repeated Key keys=1 }
+                val key = AaProtobuf.Writer().int(1, keycode).bool(2, down).int(3, 0).bool(4, false).build()
+                val report = AaProtobuf.Writer()
+                    .varint(1, System.nanoTime() / 1000)
+                    .message(4, AaProtobuf.Writer().message(1, key).build())
+                    .build()
+                runCatching {
+                    channel.sendChannelSpecific(AaServiceDiscovery.CHANNEL_INPUT_SOURCE, AaFraming.MSG_INPUT_REPORT, report)
+                }.onFailure { logger.log("sendKey $keycode failed: $it") }
+            }
+            logger.log("sent key $keycode to Android Auto")
+        }
+    }
+
     /** Single-finger convenience overload -- same as `sendTouch(listOf(Triple(x,y,pointerId)), 0, action)`. */
     fun sendTouch(x: Int, y: Int, action: Int, pointerId: Int = 0) {
         sendTouch(listOf(Triple(x, y, pointerId)), 0, action)

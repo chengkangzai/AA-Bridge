@@ -94,7 +94,7 @@ class CarSession(
     }
 
     private fun channels(): (String) -> AdbTransport.StreamHandler? {
-        val pxc = PxcChannel(logger, { info -> onClientInfo(info) }, features::replyBody).also { this.pxc = it }
+        val pxc = PxcChannel(logger, { info -> onClientInfo(info) }, features::replyBody, ::onCarKey).also { this.pxc = it }
         val ctrl = MirrorControlChannel(logger, this, context)
         val data = MirrorDataChannel(logger, this)
         return { service ->
@@ -557,6 +557,20 @@ class CarSession(
         display.touch(action, fx, fy)
     }
 
+    private var lastCarKeyAt = 0L
+
+    /** Steering-wheel buttons. A held button repeats, so anything within [KEY_REPEAT_GAP_MS] of the last is the same press. */
+    private fun onCarKey(code: Int, type: Int) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val repeat = now - lastCarKeyAt < KEY_REPEAT_GAP_MS
+        lastCarKeyAt = now
+        if (repeat) return
+        logger.log("car button $code type=$type")
+        if (code == PxcChannel.CAR_KEY_VOICE) {
+            dev.caraalink.aa.AaSessionProbe.active?.sendKey(dev.caraalink.aa.AaServiceDiscovery.KEYCODE_SEARCH)
+        }
+    }
+
     override fun onKey(key: Int) {
         logger.log("car key $key")
         if (key == MirrorControlChannel.KEY_HOME || key == MirrorControlChannel.KEY_BACK) closeAa()
@@ -699,6 +713,7 @@ class CarSession(
         private const val TAG = "CarSession"
         private const val APPSTATUS_BACKGROUND = 0x20030
         private const val MAX_PULL_QUEUE = 2
+        private const val KEY_REPEAT_GAP_MS = 600L
         private const val ENCODER_STALL_MS = 200L
         /** A frame queued longer than this means the car fell behind: skip ahead to a fresh keyframe. */
         private const val MAX_PUSH_LAG_MS = 150L
