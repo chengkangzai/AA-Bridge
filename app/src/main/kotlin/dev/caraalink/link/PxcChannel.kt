@@ -21,6 +21,8 @@ class PxcChannel(
     private val replyBody: (cmd: Int) -> ByteArray? = { null },
     /** A car button: CarbitLink's 0x10350 { code, type }. */
     private val onCarKey: (code: Int, type: Int) -> Unit = { _, _ -> },
+    /** The car's parked/driving state: CarbitLink's 0x10460 { drivingMode }, see [ParkGate]. */
+    private val onDrivingMode: (mode: Int) -> Unit = {},
 ) : AdbTransport.StreamHandler {
 
     private val buffers = HashMap<Int, ByteArray>()
@@ -107,6 +109,11 @@ class PxcChannel(
         if (cmd != HEARTBEAT && cmd != 0x10750 && cmd != 0x10430) {
             logger.log("PXC C2P 0x${hex(cmd)} len=${body.size}" + preview(body))
         }
+        if (cmd == CAR_STATUS) runCatching {
+            // The same command also carries other car state ({"bluetooth": ...}); only drivingMode matters here.
+            val json = JSONObject(String(body, Charsets.UTF_8))
+            if (json.has("drivingMode")) onDrivingMode(json.getInt("drivingMode"))
+        }
         when {
             cmd == CAR_KEY -> {
                 // Ack first: the head unit resets USB ~10 s after an unanswered key.
@@ -160,6 +167,7 @@ class PxcChannel(
     companion object {
         const val CLIENT_INFO = 0x10010
         const val CAR_KEY = 0x10350
+        const val CAR_STATUS = 0x10460
         /** The Myvi's steering-wheel voice button; a hold repeats it every ~150-350 ms. */
         const val CAR_KEY_VOICE = 4144
         const val P2C_CHANNEL = 0x20000

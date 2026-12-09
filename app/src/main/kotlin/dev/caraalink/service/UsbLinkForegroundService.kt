@@ -156,6 +156,8 @@ class UsbLinkForegroundService : Service() {
                 beginWireless(target)
             }
             ACTION_DESK_TEST -> if (dev.caraalink.BuildConfig.DEBUG) beginDeskTest()
+            ACTION_START_MIRROR -> startMirror(intent)
+            ACTION_STOP_MIRROR -> session?.stopMirror("driver tapped Back to Android Auto")
             ACTION_STOP -> {
                 Log.i(TAG, "onStartCommand: ACTION_STOP")
                 stopping = true
@@ -332,6 +334,41 @@ class UsbLinkForegroundService : Service() {
         }
         phoneLog.log("service started without microphone (permission=$micGranted)")
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or location)
+    }
+
+    /**
+     * The driver allowed screen capture ([dev.caraalink.MirrorActivity]). Android 14 wants the
+     * mediaProjection foreground type in place before the projection is taken from the consent.
+     */
+    private fun startMirror(intent: Intent) {
+        val s = session
+        val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        @Suppress("DEPRECATION")
+        val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+        if (s == null || data == null) {
+            phoneLog.log("mirror: no car session or no consent")
+            return
+        }
+        if (!s.parked()) {
+            phoneLog.log("mirror: car not parked, refused")
+            android.widget.Toast.makeText(this, R.string.mirror_only_parked, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val mic = if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+            startForeground(NOTIFICATION_ID, buildNotification(ConnectionStateHolder.snapshot),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or mic)
+            val projection = getSystemService(android.media.projection.MediaProjectionManager::class.java).getMediaProjection(code, data)
+            if (projection == null) {
+                phoneLog.log("mirror: consent gave no projection")
+                return
+            }
+            s.onMirrorChanged = { handler.post { updateNotification(ConnectionStateHolder.snapshot) } }
+            s.startMirror(projection)
+        } catch (e: Exception) {
+            phoneLog.log("mirror start failed: $e")
+        }
     }
 
     private fun needsLocationForWifiDirect() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2
@@ -671,8 +708,23 @@ class UsbLinkForegroundService : Service() {
             .setContentText(statusText)
             .setOngoing(true)
             .setContentIntent(openAppIntent)
+            .apply { mirrorAction(snapshot)?.let { addAction(it) } }
             .addAction(0, getString(R.string.fgs_stop), stopIntent)
             .build()
+    }
+
+    /** While connected: watch the phone on the car (parked only), or go back to Android Auto. */
+    private fun mirrorAction(snapshot: ConnectionSnapshot): NotificationCompat.Action? {
+        if (session == null || snapshot.phase != ConnectionPhase.STREAMING) return null
+        return if (dev.caraalink.link.MirrorState.mirroring) {
+            val back = PendingIntent.getService(this, 1,
+                Intent(this, UsbLinkForegroundService::class.java).setAction(ACTION_STOP_MIRROR), PendingIntent.FLAG_IMMUTABLE)
+            NotificationCompat.Action(0, getString(R.string.mirror_back_to_aa), back)
+        } else {
+            val watch = PendingIntent.getActivity(this, 2,
+                Intent(this, dev.caraalink.MirrorActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            NotificationCompat.Action(0, getString(R.string.mirror_watch), watch)
+        }
     }
 
     private fun cableStatus(snapshot: ConnectionSnapshot): String = when (snapshot.phase) {
@@ -710,6 +762,10 @@ class UsbLinkForegroundService : Service() {
 
         const val ACTION_START_WIRELESS = "dev.caraalink.service.action.START_WIRELESS"
         const val ACTION_DESK_TEST = "dev.caraalink.service.action.DESK_TEST"
+        const val ACTION_START_MIRROR = "dev.caraalink.service.action.START_MIRROR"
+        const val ACTION_STOP_MIRROR = "dev.caraalink.service.action.STOP_MIRROR"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_CAR_ADDRESS = "car_address"
         const val EXTRA_CAR_NAME = "car_name"
     }

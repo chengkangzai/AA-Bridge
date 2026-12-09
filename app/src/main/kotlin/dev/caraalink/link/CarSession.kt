@@ -102,7 +102,7 @@ class CarSession(
     }
 
     private fun channels(): (String) -> AdbTransport.StreamHandler? {
-        val pxc = PxcChannel(logger, { info -> onClientInfo(info) }, features::replyBody, ::onCarKey).also { this.pxc = it }
+        val pxc = PxcChannel(logger, { info -> onClientInfo(info) }, features::replyBody, ::onCarKey, ::onDrivingMode).also { this.pxc = it }
         val ctrl = MirrorControlChannel(logger, this, context)
         val data = MirrorDataChannel(logger, this)
         return { service ->
@@ -128,6 +128,8 @@ class CarSession(
 
     private fun release() {
         released = true
+        MirrorState.parked = false
+        main.post { stopMirror("session ended", returnToAa = false) }
         aaWatchdog.removeCallbacksAndMessages(null)
         pollThread?.interrupt()
         pollThread = null
@@ -397,7 +399,8 @@ class CarSession(
                 } else {
                     exitPassthrough(myProbe)
                     // End the session for real when leaving AA, not on a restart's teardown.
-                    if (display.mode != dev.caraalink.video.CarDisplay.Mode.AA &&
+                    // The phone mirror only covers AA while parked; AA keeps running underneath.
+                    if (display.mode == dev.caraalink.video.CarDisplay.Mode.STATUS &&
                         dev.caraalink.aa.AaSessionProbe.active === myProbe
                     ) {
                         myProbe?.stop()
@@ -591,6 +594,83 @@ class CarSession(
         display.touch(action, fx, fy)
     }
 
+    // --- Phone mirror (parked only) ---
+
+    /** Last drivingMode from the car; null until it reports one, which counts as driving. */
+    @Volatile private var drivingMode: Int? = null
+    private var mirror: dev.caraalink.video.PhoneMirror? = null
+
+    /** Told when the mirror starts or stops, so the notification can offer the right action. */
+    @Volatile var onMirrorChanged: ((Boolean) -> Unit)? = null
+
+    val mirroring: Boolean get() = mirror != null
+
+    fun parked(): Boolean = ParkGate.parked(drivingMode, features.speedMps())
+
+    private fun onDrivingMode(mode: Int) {
+        if (mode != drivingMode) logger.log("car drivingMode $mode (${if (mode == ParkGate.DRIVING_MODE_PARKED) "parked" else "driving"})")
+        drivingMode = mode
+        MirrorState.parked = parked()
+        if (mode != ParkGate.DRIVING_MODE_PARKED) main.post { stopMirror("car reports driving") }
+    }
+
+    /** Re-checks the gate every second while mirroring; GPS speed has no event of its own. */
+    private val mirrorGate = object : Runnable {
+        override fun run() {
+            if (mirror == null) return
+            MirrorState.parked = parked()
+            if (!parked()) stopMirror("not parked any more (drivingMode=$drivingMode speed=${features.speedMps()})")
+            else main.postDelayed(this, MIRROR_GATE_CHECK_MS)
+        }
+    }
+
+    /** Main thread. Shows the phone's screen on the car while parked; false (and the projection stopped) otherwise. */
+    fun startMirror(projection: android.media.projection.MediaProjection): Boolean {
+        if (released || encoder == null || !parked()) {
+            logger.log("mirror refused: released=$released encoder=${encoder != null} drivingMode=$drivingMode speed=${features.speedMps()}")
+            runCatching { projection.stop() }
+            return false
+        }
+        mirror?.stop()
+        val m = dev.caraalink.video.PhoneMirror(context, projection) { main.post { onMirrorEnded() } }
+        mirror = m
+        MirrorState.mirroring = true
+        logger.log("mirror on: phone screen to the car (parked)")
+        // Leaving AA's view ends passthrough (onSurface(null)); the encoder then carries the mirror.
+        display.showMirror { surface, w, h -> if (mirror === m) m.attach(surface, w, h) }
+        main.removeCallbacks(mirrorGate)
+        main.postDelayed(mirrorGate, MIRROR_GATE_CHECK_MS)
+        onMirrorChanged?.invoke(true)
+        return true
+    }
+
+    /** Main thread. Back to Android Auto. */
+    fun stopMirror(reason: String, returnToAa: Boolean = true) {
+        val m = mirror ?: return
+        mirror = null
+        MirrorState.mirroring = false
+        main.removeCallbacks(mirrorGate)
+        m.stop()
+        logger.log("mirror off: $reason")
+        onMirrorChanged?.invoke(false)
+        if (returnToAa && !released) returnFromMirror()
+    }
+
+    /** The capture ended by itself (e.g. the driver used the system's stop control). */
+    private fun onMirrorEnded() {
+        if (mirror == null) return
+        mirror = null
+        MirrorState.mirroring = false
+        main.removeCallbacks(mirrorGate)
+        logger.log("mirror off: screen capture stopped")
+        onMirrorChanged?.invoke(false)
+        if (!released) returnFromMirror()
+    }
+
+    private fun returnFromMirror() {
+        if (dev.caraalink.aa.AaSessionProbe.active != null) showAaSurface() else openAndroidAuto()
+    }
+
     private var lastCarKeyAt = 0L
 
     /** Steering-wheel buttons. A held button repeats, so anything within [KEY_REPEAT_GAP_MS] of the last is the same press. */
@@ -607,7 +687,9 @@ class CarSession(
 
     override fun onKey(key: Int) {
         logger.log("car key $key")
-        if (key == MirrorControlChannel.KEY_HOME || key == MirrorControlChannel.KEY_BACK) closeAa()
+        if (key == MirrorControlChannel.KEY_HOME || key == MirrorControlChannel.KEY_BACK) {
+            if (mirror != null) main.post { stopMirror("car home/back key") } else closeAa()
+        }
     }
 
     override fun onDataStreamOpen(stream: MirrorStream) {
@@ -776,6 +858,8 @@ class CarSession(
             !connectionActive && inactiveForMs >= LOST_SERVER_MS
 
         // AA's head unit server never answers again after a connection we close, so probe by bind, not connect.
+        private const val MIRROR_GATE_CHECK_MS = 1000L
+
         internal fun isListening(port: Int): Boolean = runCatching {
             java.net.ServerSocket(port, 1, java.net.InetAddress.getByName("127.0.0.1")).close()
             false

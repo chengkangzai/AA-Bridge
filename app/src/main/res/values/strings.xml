@@ -88,6 +88,10 @@
     <string name="fgs_connected">Connected to your car</string>
     <string name="fgs_problem">Connection problem, trying again…</string>
     <string name="fgs_stop">Stop</string>
+    <string name="mirror_watch">Watch phone on car</string>
+    <string name="mirror_back_to_aa">Back to Android Auto</string>
+    <string name="mirror_only_parked">Only while the car is parked</string>
+    <string name="car_mirror_starting">Showing your phone screen…</string>
     <string name="fgs_connected_wireless">Connected wirelessly to %1$s</string>
     <string name="fgs_reconnecting_wireless">Reconnecting to %1$s…</string>
     <string name="wireless_open_to_reconnect">Open AA Bridge to reconnect to %1$s</string>

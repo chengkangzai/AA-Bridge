@@ -22,7 +22,7 @@ class CarDisplay(
     private val context: Context,
     private val onOpenAa: () -> Unit,
 ) {
-    enum class Mode { STATUS, AA }
+    enum class Mode { STATUS, AA, MIRROR }
 
     private val main = Handler(Looper.getMainLooper())
     private val logger = DiagnosticLogger(context, "car-display")
@@ -79,6 +79,15 @@ class CarDisplay(
         showCurrent()
     }
 
+    private var mirrorOnSurface: ((Surface?, Int, Int) -> Unit)? = null
+
+    /** The phone's own screen (parked only); [onSurface] feeds the screen capture. */
+    fun showMirror(onSurface: (Surface?, Int, Int) -> Unit) = main.post {
+        mirrorOnSurface = onSurface
+        mode = Mode.MIRROR
+        showCurrent()
+    }
+
     private var aaVideoSize: Pair<Int, Int>? = null
     private var aaMargin: Pair<Int, Int> = 0 to 0
     private var aaOnSurface: ((Surface?) -> Unit)? = null
@@ -90,6 +99,8 @@ class CarDisplay(
         presentation = try {
             when {
                 mode == Mode.AA && aaVideoSize != null -> aaPresentation(display)
+                mode == Mode.MIRROR && mirrorOnSurface != null ->
+                    MirrorPresentation(context, display) { s, w, h -> mirrorOnSurface?.invoke(s, w, h) }
                 else -> {
                     mode = Mode.STATUS
                     CarStatusPresentation(context, display, screen, onOpenAa)

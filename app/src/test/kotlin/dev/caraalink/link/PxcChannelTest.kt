@@ -20,12 +20,13 @@ class PxcChannelTest {
     private lateinit var channel: PxcChannel
     private lateinit var stream: FakeStream
     private val keys = mutableListOf<Pair<Int, Int>>()
+    private val modes = mutableListOf<Int>()
 
     @Before
     fun setUp() {
         val context = mock(Context::class.java)
         `when`(context.getExternalFilesDir(null)).thenReturn(createTempDir())
-        channel = PxcChannel(DiagnosticLogger(context, "test"), onClientInfo = {}, onCarKey = { c, t -> keys += c to t })
+        channel = PxcChannel(DiagnosticLogger(context, "test"), onClientInfo = {}, onCarKey = { c, t -> keys += c to t }, onDrivingMode = { modes += it })
         stream = FakeStream()
         channel.onOpen(stream)
         channel.onData(stream, head(0x10000, ByteArray(0))) // C2P channel open
@@ -47,6 +48,22 @@ class PxcChannelTest {
 
         assertEquals(emptyList<Pair<Int, Int>>(), keys)
         assertEquals(PxcChannel.CAR_KEY + 1, cmdOf(stream.written.single()))
+    }
+
+    @Test
+    fun `driving mode is reported and acknowledged`() {
+        channel.onData(stream, head(PxcChannel.CAR_STATUS, """{ "drivingMode" : 4113 }""".toByteArray()))
+
+        assertEquals(listOf(ParkGate.DRIVING_MODE_PARKED), modes)
+        assertEquals(PxcChannel.CAR_STATUS + 1, cmdOf(stream.written.single()))
+    }
+
+    @Test
+    fun `other car status is acknowledged without a driving mode`() {
+        channel.onData(stream, head(PxcChannel.CAR_STATUS, """{ "bluetooth" : 4130 }""".toByteArray()))
+
+        assertEquals(emptyList<Int>(), modes)
+        assertEquals(PxcChannel.CAR_STATUS + 1, cmdOf(stream.written.single()))
     }
 
     private fun cmdOf(b: ByteArray) = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
