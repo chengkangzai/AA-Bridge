@@ -108,9 +108,13 @@ class PxcChannel(
             logger.log("PXC C2P 0x${hex(cmd)} len=${body.size}" + preview(body))
         }
         when {
-            cmd == CAR_KEY -> runCatching {
-                val json = JSONObject(String(body, Charsets.UTF_8))
-                onCarKey(json.optInt("code"), json.optInt("type"))
+            cmd == CAR_KEY -> {
+                // Ack first: the head unit resets USB ~10 s after an unanswered key.
+                stream.write(head(cmd + 1, ByteArray(0), 0))
+                runCatching {
+                    val json = JSONObject(String(body, Charsets.UTF_8))
+                    onCarKey(json.optInt("code"), json.optInt("type"))
+                }
             }
             cmd == CLIENT_INFO -> {
                 runCatching { onClientInfo(JSONObject(String(body, Charsets.UTF_8))) }
