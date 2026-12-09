@@ -235,7 +235,10 @@ private fun HomeActions(state: HomeState, connection: ConnectionSnapshot, onOpen
     when (state) {
         HomeState.READY -> GlowButton(stringResource(R.string.home_connect_wireless), onOpenNearby)
         HomeState.SEARCHING, HomeState.CONNECTING -> DashLink(stringResource(R.string.home_use_another_car), onOpenNearby)
-        HomeState.CONNECTED -> if (connection.link == CarLink.WIRELESS) DashLink(stringResource(R.string.home_disconnect)) { stopLink(context) }
+        HomeState.CONNECTED -> {
+            MirrorButton()
+            if (connection.link == CarLink.WIRELESS) DashLink(stringResource(R.string.home_disconnect)) { stopLink(context) }
+        }
         HomeState.NEEDS_TAP -> AmberButton(stringResource(R.string.open_aa), { AndroidAutoServer.openSettings(context) })
         HomeState.NOT_FOUND -> {
             GlowButton(stringResource(R.string.home_try_again), { retryWireless(context, connection) })
@@ -248,6 +251,30 @@ private fun HomeActions(state: HomeState, connection: ConnectionSnapshot, onOpen
             DashLink(stringResource(R.string.home_try_again)) { retryWireless(context, connection) }
         }
     }
+}
+
+/** Phone screen on the car while parked, or back to Android Auto; the same as the notification's action. */
+@Composable
+private fun MirrorButton() {
+    val context = LocalContext.current
+    // MirrorState isn't observable; a 1 s poll is plenty for a button label.
+    val mirroring by androidx.compose.runtime.produceState(dev.caraalink.link.MirrorState.mirroring) {
+        while (true) {
+            value = dev.caraalink.link.MirrorState.mirroring
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    if (mirroring) {
+        GlowButton(stringResource(R.string.mirror_back_to_aa), {
+            context.startService(Intent(context, dev.caraalink.service.UsbLinkForegroundService::class.java)
+                .setAction(dev.caraalink.service.UsbLinkForegroundService.ACTION_STOP_MIRROR))
+        })
+    } else {
+        GlowButton(stringResource(R.string.mirror_watch), {
+            context.startActivity(Intent(context, dev.caraalink.MirrorActivity::class.java))
+        })
+    }
+    Spacer(Modifier.height(4.dp))
 }
 
 /** Zips the logs and opens the share sheet, so a tester far away can send them over any chat app. */
