@@ -43,13 +43,6 @@ class CarFeatures(private val context: Context) {
         started = false
     }
 
-    /** The phone's GPS speed, or null without a fix from the last [SPEED_MAX_AGE_MS]. */
-    fun speedMps(): Float? {
-        val loc = last ?: return null
-        val ageMs = (android.os.SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000
-        return if (loc.hasSpeed() && ageMs < SPEED_MAX_AGE_MS) loc.speed else null
-    }
-
     fun replyBody(cmd: Int): ByteArray? = when (cmd) {
         QUERY_GPS -> gps().toString().toByteArray(Charsets.UTF_8)
         CHECK_NETWORK -> JSONObject().put("status", if (online()) 1 else 0).toString().toByteArray(Charsets.UTF_8)
@@ -81,7 +74,6 @@ class CarFeatures(private val context: Context) {
             context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     companion object {
-        private const val SPEED_MAX_AGE_MS = 10_000L
         const val QUERY_GPS = 0x10430
         const val CHECK_NETWORK = 0x10750
     }

@@ -10,7 +10,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -56,14 +55,6 @@
             </intent-filter>
         </activity>
 
-        <!-- "Watch phone on car" (parked only): asks for screen-capture consent, then closes. -->
-        <activity
-            android:name=".MirrorActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:taskAffinity=""
-            android:excludeFromRecents="true" />
-
         <!-- The car's USB attach starts the session without showing the app. -->
         <activity
             android:name=".UsbAttachActivity"
@@ -106,7 +97,7 @@
         <service
             android:name=".service.UsbLinkForegroundService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|microphone|location|mediaProjection" />
+            android:foregroundServiceType="connectedDevice|microphone|location" />
 
 
         <provider
