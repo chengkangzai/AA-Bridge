@@ -311,27 +311,31 @@ class UsbLinkForegroundService : Service() {
     }
 
     /**
-     * Android 14 refuses a microphone-typed start from the background (transport reconnects run there),
-     * so fall back to connectedDevice alone rather than failing the session.
+     * Android 14 refuses a microphone- or location-typed start from the background (transport reconnects
+     * run there), so step down through the types rather than failing the session.
      */
     private fun startForegroundWithMic(wireless: Boolean = false) {
         val notification = buildNotification(ConnectionStateHolder.snapshot)
         val micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        // Wi-Fi Direct scans count as location access up to Android 12, so a reconnect mid-drive needs this type.
-        val location = if (wireless && needsLocationForWifiDirect() && hasFineLocation()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        // Location is while-in-use only, and the attach trampoline never leaves the app in front, so without
+        // this type getLastKnownLocation is refused and AA never gets night mode (maps stay light).
+        // Wi-Fi Direct scans also count as location access up to Android 12.
+        val location = if (hasFineLocation()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         // The microphone type only exists from Android 11; on 10 it's an undeclared type and throws.
-        if (micGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val mic = if (micGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        val device = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val attempts = listOf(device or mic or location, device or mic, device or location).distinct().filter { it != device }
+        for (types in attempts) {
             try {
-                startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or location)
-                phoneLog.log("service started with microphone")
+                startForeground(NOTIFICATION_ID, notification, types)
+                phoneLog.log("service started with mic=${types and mic != 0} location=${types and location != 0}")
                 return
             } catch (e: SecurityException) {
-                Log.w(TAG, "startForeground with microphone refused -- retrying connectedDevice only", e)
+                Log.w(TAG, "startForeground types=$types refused -- stepping down", e)
             }
         }
-        phoneLog.log("service started without microphone (permission=$micGranted)")
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or location)
+        phoneLog.log("service started with connectedDevice only (mic permission=$micGranted)")
+        startForeground(NOTIFICATION_ID, notification, device)
     }
 
     private fun needsLocationForWifiDirect() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2
