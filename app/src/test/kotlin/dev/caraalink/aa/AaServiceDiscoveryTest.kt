@@ -53,6 +53,18 @@ class AaServiceDiscoveryTest {
     }
 
     @Test
+    fun `announces Bluetooth with the skip address so AA handles calls without turning off car music`() {
+        val services = AaProtobuf.parse(AaServiceDiscovery.build())
+            .filter { it.number == 1 }.map { AaProtobuf.parse(it.bytes!!) }
+        val bluetooth = services.single { svc -> svc.any { it.number == 6 } }
+        assertEquals(AaServiceDiscovery.CHANNEL_BLUETOOTH.toLong(), bluetooth.first { it.number == 1 }.varint)
+        val descriptor = AaProtobuf.parse(bluetooth.first { it.number == 6 }.bytes!!)
+        assertEquals("SKIP_THIS_BLUETOOTH", String(descriptor.first { it.number == 1 }.bytes!!))
+        assertEquals(listOf(2L, 4L), descriptor.filter { it.number == 2 }.map { it.varint })
+        assertEquals(1, services.count { svc -> svc.first { it.number == 1 }.varint == AaServiceDiscovery.CHANNEL_BLUETOOTH.toLong() })
+    }
+
+    @Test
     fun `unknown car dimensions (no car connected yet) means no crop`() {
         val (widthMargin, heightMargin) = AaServiceDiscovery.autoMargin(AaResolution.R1920X1080, carWidth = 0, carHeight = 0)
 

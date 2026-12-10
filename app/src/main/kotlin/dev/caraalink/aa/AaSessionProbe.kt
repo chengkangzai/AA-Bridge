@@ -74,6 +74,8 @@ class AaSessionProbe(
         const val PASSTHROUGH_MAX_IN_FLIGHT = PASSTHROUGH_MAX_UNACKED + 1
         private const val SHUTDOWN_ACK_TIMEOUT_MS = 1_000L
         private const val SENSOR_NIGHT_MODE = 10L
+        private const val MSG_BLUETOOTH_PAIRING_REQUEST = 0x8001
+        private const val MSG_BLUETOOTH_PAIRING_RESPONSE = 0x8002
 
         @Volatile
         var active: AaSessionProbe? = null
@@ -856,6 +858,12 @@ class AaSessionProbe(
                             micCapture?.stop()
                             micCapture = null
                         }
+                    } else if (chId == MSG_BLUETOOTH_PAIRING_REQUEST && message.channelId == AaServiceDiscovery.CHANNEL_BLUETOOTH) {
+                        // The phone is already paired with the car's own Bluetooth, so answer
+                        // BluetoothPairingResponse{status=1: SUCCESS(0), already_paired=2: true}.
+                        logger.log("RX BLUETOOTH_PAIRING_REQUEST -> already paired")
+                        val response = AaProtobuf.Writer().int(1, 0).bool(2, true).build()
+                        channel.sendChannelSpecific(message.channelId, MSG_BLUETOOTH_PAIRING_RESPONSE, response)
                     } else if (chId == AaFraming.MSG_INPUT_BINDING_REQUEST && message.channelId == AaServiceDiscovery.CHANNEL_INPUT_SOURCE) {
                         // Key binding for steering-wheel buttons; openauto answers BindingResponse{status=OK(0)}.
                         logger.log("RX INPUT_BINDING_REQUEST -> OK")

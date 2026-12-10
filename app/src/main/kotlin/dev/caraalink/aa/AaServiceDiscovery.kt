@@ -98,6 +98,17 @@ object AaServiceDiscovery {
     const val CHANNEL_GENERIC_NOTIFICATION = 17
     const val CHANNEL_WIFI_PROJECTION = 18
     const val CHANNEL_INPUT_SOURCE = 8
+    const val CHANNEL_BLUETOOTH = 10
+
+    /**
+     * Android Auto's "this car has Bluetooth, but don't manage it" address. Without any Bluetooth service AA
+     * keeps calls on the phone (no caller card, no Answer). A real address would make AA turn off the phone's
+     * Bluetooth music to the car, which is how media reaches this car, so announce this instead
+     * (open-headunit does the same on USB).
+     */
+    const val BLUETOOTH_SKIP_ADDRESS = "SKIP_THIS_BLUETOOTH"
+    private const val PAIRING_NUMERIC_COMPARISON = 2
+    private const val PAIRING_PIN = 4
 
     /** Android keycodes AA accepts from a head unit: SEARCH opens the voice assistant. */
     const val KEYCODE_SEARCH = 84
@@ -414,6 +425,16 @@ object AaServiceDiscovery {
         // (checked against their .proto), so an empty body is valid. Skipped on
         // purpose: bluetooth (required car_address), navigation_status (required
         // interval + cluster type) -- nothing to guess about those yet.
+        // BluetoothService (ChannelDescriptor field 6): car_address=1, supported_pairing_methods=2 (repeated).
+        val bluetoothService = AaProtobuf.Writer()
+            .int(1, CHANNEL_BLUETOOTH)
+            .message(6, AaProtobuf.Writer()
+                .string(1, BLUETOOTH_SKIP_ADDRESS)
+                .int(2, PAIRING_NUMERIC_COMPARISON)
+                .int(2, PAIRING_PIN)
+                .build())
+            .build()
+
         val emptyServiceExtra = listOf(
             CHANNEL_MEDIA_PLAYBACK_STATUS to 9,   // media_playback_service
             CHANNEL_PHONE_STATUS to 10,           // phone_status_service
@@ -442,6 +463,7 @@ object AaServiceDiscovery {
             .message(1, inputService)
             .message(1, sensorService)
             .message(1, microphoneService)
+            .message(1, bluetoothService)
         emptyServiceExtra.forEach { builder.message(1, it) }
         return builder.message(1, vendorService)
             .int(6, config.driverPosition)           // driver_position
