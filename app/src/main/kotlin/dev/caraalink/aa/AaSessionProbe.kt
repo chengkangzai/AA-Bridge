@@ -234,6 +234,33 @@ class AaSessionProbe(
         videoSink = sink
     }
 
+    private var lastAudioState: String? = null
+
+    /**
+     * Logs the phone's audio mode, call device, and active players/recorders when they change (checked every
+     * ~5 s with the ping). After a voice session, music sometimes stays silent on the car's Bluetooth; this
+     * shows whether the phone is stuck in call mode / SCO or something still holds a recording.
+     */
+    private fun logAudioStateIfChanged() {
+        val am = context.getSystemService(android.media.AudioManager::class.java) ?: return
+        val state = runCatching {
+            val mode = when (am.mode) {
+                android.media.AudioManager.MODE_NORMAL -> "normal"
+                android.media.AudioManager.MODE_IN_CALL -> "in_call"
+                android.media.AudioManager.MODE_IN_COMMUNICATION -> "in_communication"
+                android.media.AudioManager.MODE_RINGTONE -> "ringtone"
+                else -> am.mode.toString()
+            }
+            val comm = if (android.os.Build.VERSION.SDK_INT >= 31) am.communicationDevice?.let { "${it.type}" } ?: "none" else "n/a"
+            val players = am.activePlaybackConfigurations.joinToString(",") { "${it.audioAttributes.usage}" }
+            val recorders = am.activeRecordingConfigurations.joinToString(",") { "${it.clientAudioSource}" }
+            "mode=$mode commDevice=$comm musicActive=${am.isMusicActive} players=[$players] recorders=[$recorders]"
+        }.getOrElse { "unavailable: $it" }
+        if (state == lastAudioState) return
+        lastAudioState = state
+        logger.log("phone audio: $state")
+    }
+
     private fun sendAvAck(channel: AaTlsChannel, channelId: Int) {
         val session = avAckSession[channelId] ?: 0
         // Field 2 is how many frames this ack covers, not a running total. AA drops the session above 4096.
@@ -623,6 +650,7 @@ class AaSessionProbe(
                     lastPingSentAt = System.currentTimeMillis()
                     sendPing(channel)
                     if (nightSensorStarted) sendNightIfChanged()
+                    logAudioStateIfChanged()
                 }
                 val message = channel.receiveMessage()
                 lastMessageAt = System.currentTimeMillis()
@@ -810,6 +838,7 @@ class AaSessionProbe(
                         // onMediaSourceOpenSuccess() flow.
                         val open = AaProtobuf.parse(chBody).firstOrNull { it.number == 1 }?.varint == 1L
                         logger.log("RX MICROPHONE_REQUEST open=$open")
+                        logAudioStateIfChanged()
                         val response = AaProtobuf.Writer().int(1, 0).int(2, 0).build() // status=SUCCESS, session_id=0
                         channel.sendChannelSpecific(message.channelId, AaFraming.MSG_MEDIA_MICROPHONE_REQUEST, response)
                         if (open) {
