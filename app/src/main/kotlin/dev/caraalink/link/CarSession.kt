@@ -592,6 +592,7 @@ class CarSession(
     }
 
     private var lastCarKeyAt = 0L
+    private val callButton = CallButton(context)
 
     /** Steering-wheel buttons. A held button repeats, so anything within [KEY_REPEAT_GAP_MS] of the last is the same press. */
     private fun onCarKey(code: Int, type: Int) {
@@ -601,6 +602,11 @@ class CarSession(
         if (repeat) return
         logger.log("car button $code type=$type")
         if (code == PxcChannel.CAR_KEY_VOICE) {
+            val call = callButton.handle()
+            if (call != CallButton.Action.NONE) {
+                logger.log("voice button used for the call: $call")
+                return
+            }
             dev.caraalink.aa.AaSessionProbe.active?.sendKey(dev.caraalink.aa.AaServiceDiscovery.KEYCODE_SEARCH)
         }
     }

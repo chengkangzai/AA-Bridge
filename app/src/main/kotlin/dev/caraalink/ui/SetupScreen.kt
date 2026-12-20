@@ -67,6 +67,9 @@ private val SETUP_PERMISSIONS = buildList {
     add(Manifest.permission.ACCESS_FINE_LOCATION)
     add(Manifest.permission.ACCESS_COARSE_LOCATION)
     add(Manifest.permission.RECORD_AUDIO)
+    // Optional: lets the voice button answer and hang up calls. Not required to finish setup.
+    add(Manifest.permission.READ_PHONE_STATE)
+    add(Manifest.permission.ANSWER_PHONE_CALLS)
 }.toTypedArray()
 
 private fun Context.granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
