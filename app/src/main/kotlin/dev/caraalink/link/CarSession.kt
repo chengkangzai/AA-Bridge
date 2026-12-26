@@ -604,7 +604,7 @@ class CarSession(
         if (code == PxcChannel.CAR_KEY_VOICE) {
             val call = callButton.handle()
             if (call != CallButton.Action.NONE) {
-                logger.log("voice button used for the call: $call")
+                logger.log("voice button used for the call: $call" + (AppCallListener.lastPressed?.let { " ($it)" } ?: ""))
                 return
             }
             dev.caraalink.aa.AaSessionProbe.active?.sendKey(dev.caraalink.aa.AaServiceDiscovery.KEYCODE_SEARCH)

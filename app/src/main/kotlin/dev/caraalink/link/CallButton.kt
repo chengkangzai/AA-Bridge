@@ -17,21 +17,27 @@ class CallButton(private val context: Context) {
 
     enum class Action { ANSWER, HANG_UP, NONE }
 
-    /** Acts on the current call, if any. Anything but NONE means the press was used and the assistant should not start. */
-    @SuppressLint("MissingPermission") // both checked in canControlCalls()
+    /**
+     * Acts on the current call, if any. Anything but NONE means the press was used and the
+     * assistant should not start. Real phone calls go through TelecomManager; internet calls
+     * (Telegram, WhatsApp) through their call notification's buttons.
+     */
+    @SuppressLint("MissingPermission") // checked in canControlCalls()
     fun handle(): Action {
-        if (!canControlCalls()) return Action.NONE
-        val telecom = context.getSystemService(TelecomManager::class.java) ?: return Action.NONE
+        val telecom = if (canControlCalls()) context.getSystemService(TelecomManager::class.java) else null
         @Suppress("DEPRECATION") // still answers for the default SIM, which is all a car call needs
-        val ringing = context.getSystemService(TelephonyManager::class.java)?.callState == TelephonyManager.CALL_STATE_RINGING
-        val action = decide(ringing = ringing, inCall = telecom.isInCall)
+        val ringing = telecom != null &&
+            context.getSystemService(TelephonyManager::class.java)?.callState == TelephonyManager.CALL_STATE_RINGING
+        // isInManagedCall, not isInCall: the latter also counts self-managed app calls, which endCall() can't end.
+        val inPhoneCall = telecom?.isInManagedCall == true
+        val action = decide(ringing = ringing, inCall = inPhoneCall)
         when (action) {
-            Action.ANSWER -> telecom.acceptRingingCall()
+            Action.ANSWER -> telecom?.acceptRingingCall()
             Action.HANG_UP -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 @Suppress("DEPRECATION")
-                telecom.endCall()
+                telecom?.endCall()
             }
-            Action.NONE -> Unit
+            Action.NONE -> return AppCallListener.active?.pressCallButton() ?: Action.NONE
         }
         return action
     }
