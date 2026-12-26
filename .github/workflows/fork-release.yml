@@ -1,0 +1,73 @@
+name: Fork release
+# Every push to the fork's passthrough branch builds the release APK, runs the
+# unit tests and publishes it as a GitHub release, so the newest build is always
+# one download away. The APK is signed with the committed debug key, the same
+# key local builds use, so it installs over whatever is on the phone.
+run-name: ${{ format('passthrough @ {0}', github.sha) }}
+
+on:
+  push:
+    branches: [passthrough]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Install required SDK platform/build-tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"'
+
+      - name: Build release APK and run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease testReleaseUnitTest --no-daemon
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          short=$(git rev-parse --short=7 HEAD)
+          tag="fork-v${version}-build.${GITHUB_RUN_NUMBER}"
+          apk="AA-Bridge-${version}-fork-build.${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+
+          previous=$(gh release list --limit 20 --json tagName -q '[.[] | select(.tagName | startswith("fork-"))][0].tagName' || true)
+          {
+            echo "Automatic build of the \`passthrough\` branch at ${short}."
+            echo
+            echo "Install over the existing AA Bridge (same signing key)."
+            echo
+            echo "## Changes"
+            if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
+              git log --no-merges --format='- %s' "$previous..HEAD"
+            else
+              git log --no-merges --format='- %s' -20
+            fi
+          } > notes.md
+
+          gh release create "$tag" "$apk" \
+            --target "$GITHUB_SHA" \
+            --title "AA Bridge ${version} fork build ${GITHUB_RUN_NUMBER}" \
+            --notes-file notes.md \
+            --latest
